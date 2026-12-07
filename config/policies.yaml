@@ -1,0 +1,73 @@
+schema_version: "1.0.0"
+
+roles:
+  - "DataOpsEngineer"
+  - "OperationsLead"
+  - "ChangeApprover"
+  - "Viewer"
+
+l3_action_allowlist:
+  restart_pipeline_stage:
+    allowed: true
+    allowed_environments: ["local", "dev", "sandbox"]
+    required_approver_role: "OperationsLead"
+    risk_level: "MEDIUM"
+    rollback_supported: true
+    description: "Re-run failed Olist ELT stage after upstream fix or transient failure."
+
+  rollback_schema_change:
+    allowed: true
+    allowed_environments: ["local", "dev", "sandbox"]
+    required_approver_role: "OperationsLead"
+    risk_level: "HIGH"
+    rollback_supported: true
+    description: "Revert non-backward-compatible schema alteration in sandbox/dev dataset."
+
+  trigger_dq_revalidation:
+    allowed: true
+    allowed_environments: ["local", "dev", "sandbox", "prod"]
+    required_approver_role: "DataOpsEngineer"
+    risk_level: "LOW"
+    rollback_supported: false
+    description: "Execute read-only BigQuery DQ rules against target dataset."
+
+  drop_production_dataset:
+    allowed: false
+    allowed_environments: []
+    required_approver_role: "OperationsLead"
+    risk_level: "CRITICAL"
+    rollback_supported: false
+    blocked_reason: "POL-SEC-001: Destructive dataset drop is strictly prohibited."
+
+change_release_gates:
+  NULLABLE_COLUMN_ADD:
+    default_decision: "PROCEED"
+    required_controls: ["schema_registry_audit"]
+    required_approver_role: "DataOpsEngineer"
+  REQUIRED_COLUMN_ADD:
+    default_decision_with_consumers: "HOLD"
+    default_decision_no_consumers: "PROCEED_WITH_CONTROLS"
+    required_controls: ["downstream_backfill_check", "contract_test"]
+    required_approver_role: "ChangeApprover"
+  COLUMN_DROP_OR_RENAME:
+    default_decision_tier1: "BLOCK"
+    default_decision_non_tier1: "HOLD"
+    required_controls: ["consumer_migration_signoff", "regression_test_suite"]
+    required_approver_role: "ChangeApprover"
+  DATATYPE_CHANGE:
+    default_decision_breaking: "HOLD"
+    default_decision_widening: "PROCEED_WITH_CONTROLS"
+    required_controls: ["downstream_sql_compatibility_tests", "data_product_owner_approval"]
+    required_approver_role: "ChangeApprover"
+  DATASET_OR_TABLE_DELETE:
+    default_decision: "BLOCK"
+    required_controls: ["decommission_signoff"]
+    required_approver_role: "ChangeApprover"
+  PIPELINE_SCHEDULE_DELAY:
+    default_decision: "HOLD"
+    required_controls: ["sla_buffer_recheck"]
+    required_approver_role: "OperationsLead"
+  UNKNOWN:
+    default_decision: "HOLD"
+    required_controls: ["manual_governance_review"]
+    required_approver_role: "ChangeApprover"

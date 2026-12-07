@@ -1,0 +1,97 @@
+schema_version: "1.0.0"
+
+rules:
+  - rule_id: "dq_customer_master_email_completeness"
+    rule_version: "1.0.0"
+    dimension: "COMPLETENESS"
+    canonical_dataset_id: "dataset://bq/olist_curated/customer_master"
+    table_ref: "{project}.olist_curated.customer_master"
+    field_name: "email_verified_flag"
+    operator: ">="
+    threshold: 0.95
+    description: "Verify email/contact completeness rate for curated customer_master meets >= 95%."
+    sql_template: >
+      SELECT
+        SAFE_DIVIDE(COUNTIF(email_verified_flag = TRUE), COUNT(*)) AS observed_value,
+        COUNT(*) AS row_count
+      FROM `{project}.{curated_dataset}.customer_master`
+
+  - rule_id: "dq_customer_master_unique_id"
+    rule_version: "1.0.0"
+    dimension: "UNIQUENESS"
+    canonical_dataset_id: "dataset://bq/olist_curated/customer_master"
+    table_ref: "{project}.olist_curated.customer_master"
+    field_name: "customer_unique_id"
+    operator: ">="
+    threshold: 0.999
+    description: "Ensure customer_unique_id uniqueness in customer_master >= 99.9%."
+    sql_template: >
+      SELECT
+        SAFE_DIVIDE(COUNT(DISTINCT customer_unique_id), COUNT(*)) AS observed_value,
+        COUNT(*) AS row_count
+      FROM `{project}.{curated_dataset}.customer_master`
+
+  - rule_id: "dq_order_facts_non_negative_value"
+    rule_version: "1.0.0"
+    dimension: "VALIDITY"
+    canonical_dataset_id: "dataset://bq/olist_curated/order_facts"
+    table_ref: "{project}.olist_curated.order_facts"
+    field_name: "total_order_value"
+    operator: ">="
+    threshold: 0.999
+    description: "Ensure order_facts total_order_value is non-negative across >= 99.9% rows."
+    sql_template: >
+      SELECT
+        SAFE_DIVIDE(COUNTIF(total_order_value >= 0), COUNT(*)) AS observed_value,
+        COUNT(*) AS row_count
+      FROM `{project}.{curated_dataset}.order_facts`
+
+  - rule_id: "dq_order_facts_customer_fk"
+    rule_version: "1.0.0"
+    dimension: "REFERENTIAL_INTEGRITY"
+    canonical_dataset_id: "dataset://bq/olist_curated/order_facts"
+    table_ref: "{project}.olist_curated.order_facts"
+    field_name: "customer_unique_id"
+    operator: ">="
+    threshold: 0.995
+    description: "Ensure order_facts customer_unique_id matches customer_master."
+    sql_template: >
+      SELECT
+        SAFE_DIVIDE(
+          COUNTIF(cm.customer_unique_id IS NOT NULL),
+          COUNT(*)
+        ) AS observed_value,
+        COUNT(*) AS row_count
+      FROM `{project}.{curated_dataset}.order_facts` o
+      LEFT JOIN `{project}.{curated_dataset}.customer_master` cm
+        ON o.customer_unique_id = cm.customer_unique_id
+
+  - rule_id: "dq_customer360_freshness"
+    rule_version: "1.0.0"
+    dimension: "FRESHNESS"
+    canonical_dataset_id: "dataset://bq/olist_products/customer360"
+    table_ref: "{project}.olist_products.customer360"
+    field_name: "refreshed_at"
+    operator: "<="
+    threshold: 1440.0
+    description: "Verify customer360 Gold data product age in minutes <= 1440."
+    sql_template: >
+      SELECT
+        CAST(TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), MAX(refreshed_at), MINUTE) AS FLOAT64) AS observed_value,
+        COUNT(*) AS row_count
+      FROM `{project}.{products_dataset}.customer360`
+
+  - rule_id: "dq_customer360_volume"
+    rule_version: "1.0.0"
+    dimension: "VOLUME_ANOMALY"
+    canonical_dataset_id: "dataset://bq/olist_products/customer360"
+    table_ref: "{project}.olist_products.customer360"
+    field_name: "row_count"
+    operator: ">="
+    threshold: 90000.0
+    description: "Verify customer360 Gold volume stays above minimum baseline (90,000 rows)."
+    sql_template: >
+      SELECT
+        CAST(COUNT(*) AS FLOAT64) AS observed_value,
+        COUNT(*) AS row_count
+      FROM `{project}.{products_dataset}.customer360`

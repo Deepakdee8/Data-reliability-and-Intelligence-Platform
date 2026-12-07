@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=69.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "connectedops"
+version = "0.1.0"
+description = "ConnectedOps Data Reliability and Intelligence Platform on Google Cloud"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.8.0",
+    "pydantic-settings>=2.5.0",
+    "python-dotenv>=1.0.1",
+    "pyyaml>=6.0.2",
+    "httpx>=0.27.2",
+    "google-cloud-bigquery>=3.26.0",
+    "google-cloud-storage>=2.18.2",
+    "google-cloud-dataplex>=2.6.0",
+    "google-cloud-datacatalog-lineage>=0.3.0",
+    "google-cloud-pubsub>=2.25.0",
+    "google-adk>=1.0.0",
+    "google-genai>=1.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.7.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src", ".."]
+include = ["connectedops*", "pipelines*"]
+
+[tool.pytest.ini_options]
+testpaths = ["../tests"]
+pythonpath = ["src", ".."]
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "integration: tests requiring live GCP project resources",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "../pipelines", "../infra", "../tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]

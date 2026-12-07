@@ -1,0 +1,26 @@
+schema_version: "1.0.0"
+
+defaults:
+  lookback_days: 30
+  min_historical_runs: 5
+  recovery_buffer_minutes: 15
+  duration_percentile: "p95"
+
+targets:
+  - target_entity_id: "dataproduct://olist/customer360"
+    pipeline_id: "pipeline://olist/product_customer360"
+    business_service_id: "service://commercial_analytics"
+    deadline_utc: "05:30"
+    recovery_buffer_minutes: 15
+
+  - target_entity_id: "dataproduct://olist/commercial_analytics"
+    pipeline_id: "pipeline://olist/product_commercial_analytics"
+    business_service_id: "service://commercial_analytics"
+    deadline_utc: "06:00"
+    recovery_buffer_minutes: 15
+
+  - target_entity_id: "dataproduct://olist/delivery_sla_mart"
+    pipeline_id: "pipeline://olist/product_delivery_sla"
+    business_service_id: "service://commercial_analytics"
+    deadline_utc: "07:00"
+    recovery_buffer_minutes: 20
