@@ -134,13 +134,17 @@ def reset_operational_state(
 def main() -> None:
     parser = argparse.ArgumentParser(description="ConnectedOps GCP sandbox bootstrap & reset CLI")
     parser.add_argument("--bootstrap", action="store_true", help="Create bucket, schemas, and DDLs")
-    parser.add_argument("--reset-ops", action="store_true", help="Truncate operational tables & evidence")
+    parser.add_argument(
+        "--reset-ops", action="store_true", help="Truncate operational tables & evidence"
+    )
     parser.add_argument(
         "--reset-all",
         action="store_true",
         help="Reset operational tables AND delete medallion tables",
     )
-    parser.add_argument("--dry-run", action="store_true", help="Validate config and SQL without GCP calls")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Validate config and SQL without GCP calls"
+    )
     args = parser.parse_args()
 
     cfg = load_env_config()

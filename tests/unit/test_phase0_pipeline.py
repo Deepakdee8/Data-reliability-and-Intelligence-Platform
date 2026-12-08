@@ -33,7 +33,8 @@ def test_ddl_renders_all_expected_tables_and_property_graph(monkeypatch) -> None
     joined = "\n".join(statements)
 
     assert len(statements) == 18  # 4 schemas + 13 tables + 1 property graph
-    assert "CREATE OR REPLACE PROPERTY GRAPH `demo-proj.connectedops_ops.connectedops_graph`" in joined
+    pg_stmt = "CREATE OR REPLACE PROPERTY GRAPH `demo-proj.connectedops_ops.connectedops_graph`"
+    assert pg_stmt in joined
     assert "{" not in joined
     assert "}" not in joined
 

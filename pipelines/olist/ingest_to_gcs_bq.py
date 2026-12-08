@@ -90,7 +90,11 @@ def run_ingestion(
     dry_run: bool = False,
 ) -> dict[str, int]:
     """Stage all 9 Olist CSVs to GCS and load them into BigQuery raw dataset."""
-    missing = [s.csv_filename for s in OLIST_RAW_TABLES if not (dataset_dir / s.csv_filename).exists()]
+    missing = [
+        s.csv_filename
+        for s in OLIST_RAW_TABLES
+        if not (dataset_dir / s.csv_filename).exists()
+    ]
     if missing:
         raise FileNotFoundError(f"Missing Olist CSV files in {dataset_dir}: {missing}")
 
@@ -175,8 +179,12 @@ def run_ingestion(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Ingest Olist CSVs into GCS and BigQuery olist_raw")
-    parser.add_argument("--force-upload", action="store_true", help="Re-upload CSVs ignoring SHA-256")
+    parser = argparse.ArgumentParser(
+        description="Ingest Olist CSVs into GCS and BigQuery olist_raw"
+    )
+    parser.add_argument(
+        "--force-upload", action="store_true", help="Re-upload CSVs ignoring SHA-256"
+    )
     parser.add_argument("--dry-run", action="store_true", help="Validate files and schemas only")
     args = parser.parse_args()
 

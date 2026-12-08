@@ -1,0 +1,1 @@
+"""ConnectedOps core infrastructure package."""

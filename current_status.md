@@ -11,8 +11,8 @@
 | Phase | Scope | Status | Verification |
 | :--- | :--- | :--- | :--- |
 | **Phase 0** | Repo Foundation, Config, BigQuery DDLs/Property Graph, Olist GCS/BQ Ingestion & Medallion ELT | **Completed & Live GCP Verified** | `ruff` + `3/3` unit tests + live GCS/BigQuery ingestion (`9` tables), Medallion ELT (`7` stages, `240 MiB` billed), `35` seeded history rows |
-| **Phase 1** | Foundation Core + `DO-03` Data Lineage, Dataplex Sync & Bounded Knowledge Graph + UI Shell | **Next** | — |
-| **Phase 2** | `DO-01` Pipeline Failure Investigation (`InvestigationAgent` + `CitationGuard` + Timeline UI) | Pending | — |
+| **Phase 1** | Hexagonal Core + `DO-03` Dataplex/Lineage Sync & Bounded Knowledge Graph + React Portal Shell (GCP Console Light Theme) | **Completed & Live GCP Verified** | `ruff` + `9/9` unit tests + `1/1` live GCP `DO-03` integration (`16` Dataplex tables, `24` Data Lineage links, `GRAPH_TABLE`) + `frontend` `typecheck` & `vite build` |
+| **Phase 2** | `DO-01` Pipeline Failure Investigation (`InvestigationAgent` + `CitationGuard` + Timeline UI) | **Next** | — |
 | **Phase 3** | `DO-02` Data Quality Impact Intelligence (DQ Runner + Business Impact Ranker + UI) | Pending | — |
 | **Phase 4** | `DO-04` Evidence-Based Recovery Recommendation, L3 Approval, Local Action Adapter & Learning | Pending | — |
 | **Phase 5** | `DO-05` Proactive Data Freshness & SLA Risk Engine + UI | Pending | — |
@@ -21,25 +21,22 @@
 
 ---
 
-## Implemented & Verified in Phase 0
+## Implemented & Verified in Phase 1
 
-* **Architecture, Plan & Governance Baselines**:
-  * [docs/architecture.md](docs/architecture.md) & [docs/implementation_plan.md](docs/implementation_plan.md)
-  * [config/.env.example](config/.env.example) & local `.env` (gitignored)
-  * [config/catalog_governance.yaml](config/catalog_governance.yaml), [config/dq_rules.yaml](config/dq_rules.yaml), [config/policies.yaml](config/policies.yaml), [config/sla_targets.yaml](config/sla_targets.yaml)
-  * [.gitignore](.gitignore) (excludes `.venv/`, `.env`, large `Dataset/*.csv` files, `node_modules/`)
-* **Live GCP Resources Provisioned (`us-central1`)**:
-  * GCS Bucket: `gs://connectedops-55cb9692-lakehouse`
-  * BigQuery Operational Schema: `connectedops_ops` (`13` tables + `connectedops_graph` Property Graph)
-  * `olist_raw` (`9` tables): `customers` (99,441), `geolocation` (1,000,163), `orders` (99,441), `order_items` (112,650), `order_payments` (103,886), `order_reviews` (99,224), `products` (32,951), `sellers` (3,095), `category_translation` (71)
-  * `olist_curated` (`4` tables): `customer_master` (96,096), `order_facts` (99,441), `seller_performance` (3,095), `product_catalog` (32,951)
-  * `olist_products` (`3` tables): `customer360` (96,096, hashed `customer_key_hash`), `commercial_analytics` (11,824), `delivery_sla_mart` (3,776)
-  * Historical Baselines: `35` seeded records in `connectedops_ops.pipeline_executions`
+* **Hexagonal Backend & LLD Patterns (`backend/src/connectedops/`)**:
+  * **Domain & Ports**: [domain/enums.py](backend/src/connectedops/domain/enums.py), [domain/graph.py](backend/src/connectedops/domain/graph.py), [domain/signals.py](backend/src/connectedops/domain/signals.py), [ports/repositories.py](backend/src/connectedops/ports/repositories.py)
+  * **Core**: [core/settings.py](backend/src/connectedops/core/settings.py) (Singleton `@lru_cache`), [core/auth.py](backend/src/connectedops/core/auth.py) (Strategy `LocalHeaderAuthStrategy` / `IapJwtAuthStrategy` + RBAC), [core/redactor.py](backend/src/connectedops/core/redactor.py), [core/logging.py](backend/src/connectedops/core/logging.py), [core/exceptions.py](backend/src/connectedops/core/exceptions.py)
+  * **Adapters**: [adapters/bigquery_client.py](backend/src/connectedops/adapters/bigquery_client.py) (Facade with `maximum_bytes_billed` & labels), [adapters/bigquery_graph_repo.py](backend/src/connectedops/adapters/bigquery_graph_repo.py) (Repository with `MERGE`, cycle-safe CTE traversal, `GRAPH_TABLE` check), [adapters/dataplex_adapter.py](backend/src/connectedops/adapters/dataplex_adapter.py), [adapters/lineage_adapter.py](backend/src/connectedops/adapters/lineage_adapter.py), [adapters/event_bus.py](backend/src/connectedops/adapters/event_bus.py) (Observer / PubSub Factory)
+  * **Services & API**: [services/graph_service.py](backend/src/connectedops/services/graph_service.py) (`KnowledgeGraphBuilder` + `GraphService`), [api/container.py](backend/src/connectedops/api/container.py) (Composition Root), [api/middleware.py](backend/src/connectedops/api/middleware.py), [api/routers/health.py](backend/src/connectedops/api/routers/health.py), [api/routers/graph.py](backend/src/connectedops/api/routers/graph.py), [api/main.py](backend/src/connectedops/api/main.py)
+* **Portal UI (`frontend/` — GCP Console Light Theme)**:
+  * Vite + React 18 + TypeScript + Tailwind v4 + `@xyflow/react`
+  * [AppShell.tsx](frontend/src/components/AppShell.tsx) (Top app bar + Role Switcher + Left Drawer), [LineageCanvas.tsx](frontend/src/components/LineageCanvas.tsx), [OverviewPage.tsx](frontend/src/pages/OverviewPage.tsx), [LineagePage.tsx](frontend/src/pages/LineagePage.tsx), [ProvenanceBadge.tsx](frontend/src/components/ProvenanceBadge.tsx)
 
 ---
 
-## Next Up — Phase 1
+## Next Up — Phase 2 (`DO-01`)
 
-1. Implement Hexagonal Core (`domain/`, `ports/`, `core/settings.py`, `core/auth.py`, `core/redactor.py`, `adapters/bigquery_client.py`, `adapters/event_bus.py`).
-2. Implement **DO-03** (`DataplexAdapter`, `LineageAdapter`, `GraphService` with bounded cycle-safe traversal + `knowledge_quality_issues`, and `/api/v1/graph/*` endpoints).
-3. Scaffold **Portal UI** (`frontend/` — Vite + React + TypeScript + Tailwind + `@xyflow/react`) in **GCP Console Light Theme** with Role Switcher and Interactive Lineage Explorer.
+1. Implement operational signal normalization & ingestion (`PipelineExecution`, `Alert`, `Event`, `LogEvidence`, `Change`, `Incident`, `DataQualityResult`).
+2. Implement deterministic window-based correlation engine separating `observed_facts`, `deterministic_correlations`, and `ROOT_CAUSE_NOT_ESTABLISHED` / `DEGRADED_EVIDENCE` modes.
+3. Implement Google ADK `InvestigationAgent` (`gemini-2.5-pro`) + deterministic `CitationGuard`.
+4. Add `DO-01` API endpoints, Investigation Timeline UI view, and Customer360 failure scenario (`scenarios.py --scenario do01-schema-failure`).

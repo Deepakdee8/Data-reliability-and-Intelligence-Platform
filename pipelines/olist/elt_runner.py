@@ -172,7 +172,10 @@ def run_elt(
                 source_system="olist_elt_runner",
                 source_ref=str(job.job_id),
                 evidence_uri=f"bq://{target_fqn}",
-                summary=f"Stage {stage.stage_name} completed ({row_count:,} rows, {bytes_billed:,} bytes billed).",
+                summary=(
+                    f"Stage {stage.stage_name} completed "
+                    f"({row_count:,} rows, {bytes_billed:,} bytes billed)."
+                ),
                 payload={"stage_name": stage.stage_name, "rows": row_count, "job_id": job.job_id},
             )
             print(

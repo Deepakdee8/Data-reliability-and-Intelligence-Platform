@@ -58,3 +58,42 @@ This document is a living engineering journal tracking how **ConnectedOps (Data 
   * `elt_runner.py --stage all`: Executed all 7 Medallion stages (`customer360`: `96,096` rows with hashed `customer_key_hash`; `commercial_analytics`: `11,824` rows; `delivery_sla_mart`: `3,776` rows; total `240 MiB` billed).
   * `scenarios.py --seed-history`: Seeded `35` historical baseline rows into `connectedops_ops.pipeline_executions`.
 * **GitHub**: Committed 32 files (`3ebb74a`) and pushed to `origin/main`.
+
+---
+
+## Phase 1: Hexagonal Core, `DO-03` Knowledge Graph & React Portal UI
+
+### Steps Taken & LLD Patterns Applied
+1. **Domain, Ports & Core Infrastructure**:
+   * **Hexagonal Ports & Adapters**: Defined `typing.Protocol` interfaces in [ports/repositories.py](backend/src/connectedops/ports/repositories.py) (`GraphRepository`, `CatalogSource`, `LineageSource`, `EventDispatcher`) decoupled from `domain/` models.
+   * **Singleton Settings**: [core/settings.py](backend/src/connectedops/core/settings.py) uses `@lru_cache` around Pydantic `BaseSettings`.
+   * **Strategy Pattern (Auth/RBAC)**: [core/auth.py](backend/src/connectedops/core/auth.py) defines `AuthStrategy` (`LocalHeaderAuthStrategy` for local UI role switching, `IapJwtAuthStrategy` failing closed until Cloud Run Phase 7) plus `require_roles(...)`.
+   * **Sanitizer & Correlation Middleware**: [core/redactor.py](backend/src/connectedops/core/redactor.py) and [core/logging.py](backend/src/connectedops/core/logging.py) scrub tokens/keys/PII before JSON logging; [api/middleware.py](backend/src/connectedops/api/middleware.py) propagates `X-Correlation-ID`.
+2. **GCP Adapters & Observer Event Bus**:
+   * **Facade Pattern**: [adapters/bigquery_client.py](backend/src/connectedops/adapters/bigquery_client.py) enforces `maximum_bytes_billed` and `correlation_id` labels on every BigQuery query.
+   * **Adapter Pattern**: [adapters/dataplex_adapter.py](backend/src/connectedops/adapters/dataplex_adapter.py) (`CatalogServiceClient.search_entries`) and [adapters/lineage_adapter.py](backend/src/connectedops/adapters/lineage_adapter.py) (`LineageClient.search_links`) translate live GCP responses into `CanonicalNode` / `CanonicalEdge` and raise `AdapterDegradedError` on failures.
+   * **Repository Pattern**: [adapters/bigquery_graph_repo.py](backend/src/connectedops/adapters/bigquery_graph_repo.py) implements idempotent JSON-`UNNEST` `MERGE` upserts (`AC6`), bounded cycle-safe `WITH RECURSIVE` path traversal (`NOT ... IN UNNEST(visited_nodes)`, `AC1`–`AC5`), and `GRAPH_TABLE` verification over `connectedops_ops.connectedops_graph`.
+   * **Observer & Factory Pattern**: [adapters/event_bus.py](backend/src/connectedops/adapters/event_bus.py) implements `InAppEventDispatcher` + `PubSubEventDispatcher`.
+3. **Builder, Service & Composition Root**:
+   * **Builder Pattern**: [services/graph_service.py](backend/src/connectedops/services/graph_service.py) (`KnowledgeGraphBuilder`) merges Dataplex, Data Lineage, and `config/catalog_governance.yaml`, emitting `KnowledgeQualityIssue` defects (`MISSING_OWNER`, `MISSING_CRITICALITY`, `AMBIGUOUS_NAME`, `DANGLING_EDGE`) rather than guessing (`AC7`).
+   * **Composition Root**: [api/container.py](backend/src/connectedops/api/container.py) wires adapters -> services -> FastAPI routers (`/api/v1/health`, `/api/v1/graph/sync`, `/nodes`, `/node`, `/traverse`, `/quality-issues`).
+4. **Portal UI (`frontend/` — GCP Console Light Theme)**:
+   * Built Vite + React 18 + TypeScript + Tailwind v4 + `@xyflow/react` SPA styled with GCP Console Light Theme (`#F8F9FA` canvas, `#FFFFFF` cards, `#1A73E8` primary, `#DADCE0` hairlines, `#E8F0FE` active nav).
+   * Implemented `AppShell` (Role Switcher), `OverviewPage`, `LineagePage` (`DO-03`), custom `AssetNodeCard` DAG in `LineageCanvas`, `ProvenanceBadge`, and placeholder views for `DO-01`, `DO-02`, `DO-04`, `DO-05`, `DO-06`.
+
+### Errors Faced & How We Solved Them
+1. **Data Lineage SDK Module Path (`ModuleNotFoundError: google.cloud.datacatalog`)**:
+   * *Symptom*: `from google.cloud.datacatalog import lineage_v1` failed in `.venv`.
+   * *Fix*: Inspected `.venv` package modules and updated import to `from google.cloud import datacatalog_lineage_v1` (`google-cloud-datacatalog-lineage==0.7.1`) and verified `SearchLinksRequest` + `EntityReference` fields.
+2. **`SecretRedactor` Key Regex Boundary**:
+   * *Symptom*: `test_secret_redactor_scrubs_tokens_keys_and_pii` failed on a 38-char test `AIza...` string because `{35}` was too strict and `key=` wasn't matched.
+   * *Fix*: Updated regex to `AIza[0-9A-Za-z\-_]{30,45}` and expanded key-value scrubbing pattern (`password|secret|token|api_key|access_key`).
+3. **Buffered Output During Live Integration Run**:
+   * *Symptom*: Running unit + live GCP integration + `npm install` in one unbuffered-less shell call exceeded 180s without visible progress.
+   * *Fix*: Probed `DataplexCatalogAdapter` (`16` tables in `15.18s`) and `DataLineageAdapter` (`24` links in `11.65s`) individually, then ran `pytest -s --log-cli-level=INFO` (`68.49s` total) and `frontend/` build separately.
+
+### Verification & Outputs
+* **Lint**: `ruff check --config backend/pyproject.toml backend pipelines infra tests` — all checks passed.
+* **Offline Unit Tests**: `pytest -c backend/pyproject.toml tests/unit -v` — `9/9 passed` (including AST check verifying zero LLM imports in `domain`, `ports`, `services`; cycle safety; diamond alternate paths; KQI detection; degraded Dataplex/Lineage fallback; RBAC `Viewer` 403).
+* **Live GCP Integration (`project-55cb9692-1b4c-426d-bd2`)**: `pytest -c backend/pyproject.toml tests/integration/test_phase1_gcp_graph.py -m integration -s -v` — `1/1 passed` (`68.49s`), verifying idempotent repeat `POST /api/v1/graph/sync`, `customer360` downstream traversal to `service://commercial_analytics`, upstream traversal to `olist_raw.customers`, and `GRAPH_TABLE` query on `connectedops_ops.connectedops_graph`.
+* **Frontend Build**: `npm run typecheck` (`tsc --noEmit`) and `npm run build` (`vite build`) passed with 0 errors (`dist/` built in `7.87s`).

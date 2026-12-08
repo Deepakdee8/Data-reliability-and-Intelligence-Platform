@@ -51,12 +51,17 @@ def seed_execution_history(cfg: OlistPipelineConfig, days: int = 7) -> int:
             )
             inserted += 1
 
-    print(f"[SEEDED] {inserted} historical pipeline execution records into {cfg.ops_dataset}.pipeline_executions")
+    print(
+        f"[SEEDED] {inserted} historical pipeline execution records "
+        f"into {cfg.ops_dataset}.pipeline_executions"
+    )
     return inserted
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="ConnectedOps Olist baseline & demo scenario runner")
+    parser = argparse.ArgumentParser(
+        description="ConnectedOps Olist baseline & demo scenario runner"
+    )
     parser.add_argument(
         "--seed-history",
         action="store_true",
