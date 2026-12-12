@@ -98,8 +98,10 @@ class BigQueryGraphRepository:
         nodes: list[CanonicalNode],
         edges: list[CanonicalEdge],
         correlation_id: str,
+        *,
+        authoritative_sources: list[str] | None = None,
     ) -> tuple[int, int]:
-        """Idempotently MERGE canonical nodes and edges into BigQuery (PRD DO-03 AC6)."""
+        """Idempotently MERGE nodes/edges and deactivate edges absent from the snapshot."""
         nodes_count = 0
         edges_count = 0
 
@@ -183,6 +185,7 @@ class BigQueryGraphRepository:
                         "effective_to": e.effective_to.astimezone(UTC).isoformat()
                         if e.effective_to
                         else None,
+                        "metadata_json": json.dumps(e.metadata_json),
                         "source_system": e.source_system,
                         "source_ref": e.source_ref,
                         "graph_version": e.graph_version,
@@ -206,6 +209,7 @@ class BigQueryGraphRepository:
                   NULL,
                   TIMESTAMP(JSON_VALUE(item, '$.effective_to'))
                 ) AS effective_to,
+                PARSE_JSON(JSON_VALUE(item, '$.metadata_json')) AS metadata_json,
                 JSON_VALUE(item, '$.source_system') AS source_system,
                 JSON_VALUE(item, '$.source_ref') AS source_ref,
                 JSON_VALUE(item, '$.graph_version') AS graph_version,
@@ -217,16 +221,17 @@ class BigQueryGraphRepository:
             WHEN MATCHED THEN UPDATE SET
               is_active = S.is_active,
               effective_to = S.effective_to,
+              metadata_json = S.metadata_json,
               graph_version = S.graph_version,
               source_ref = S.source_ref,
               updated_at = S.updated_at
             WHEN NOT MATCHED THEN INSERT (
               edge_id, src_node_id, dst_node_id, relationship_type,
-              effective_from, effective_to, source_system, source_ref,
+              effective_from, effective_to, metadata_json, source_system, source_ref,
               graph_version, is_active, updated_at
             ) VALUES (
               S.edge_id, S.src_node_id, S.dst_node_id, S.relationship_type,
-              S.effective_from, S.effective_to, S.source_system, S.source_ref,
+              S.effective_from, S.effective_to, S.metadata_json, S.source_system, S.source_ref,
               S.graph_version, S.is_active, S.updated_at
             )
             """
@@ -238,66 +243,122 @@ class BigQueryGraphRepository:
             )
             edges_count = len(edges)
 
+            # Deactivate edges only for healthy authoritative sources in this sync snapshot
+            sources_to_reconcile = (
+                authoritative_sources
+                if authoritative_sources is not None
+                else ["catalog_governance_yaml", "gcp_data_lineage"]
+            )
+            if sources_to_reconcile:
+                active_ids = [e.edge_id for e in edges]
+                deactivate_sql = f"""
+                UPDATE {self._tbl('kg_edges')}
+                SET is_active = FALSE,
+                    effective_to = CURRENT_TIMESTAMP(),
+                    updated_at = CURRENT_TIMESTAMP()
+                WHERE is_active = TRUE
+                  AND source_system IN UNNEST(@sources)
+                  AND NOT edge_id IN UNNEST(@active_ids)
+                """
+                self._bq.query(
+                    deactivate_sql,
+                    params=[
+                        bigquery.ArrayQueryParameter("sources", "STRING", sources_to_reconcile),
+                        bigquery.ArrayQueryParameter("active_ids", "STRING", active_ids),
+                    ],
+                    correlation_id=correlation_id,
+                    component="graph_deactivate_stale_edges",
+                )
+
         return nodes_count, edges_count
 
     def record_quality_issues(
         self, issues: list[KnowledgeQualityIssue], correlation_id: str
     ) -> int:
-        if not issues:
-            return 0
-        payload = json.dumps(
-            [
-                {
-                    "issue_id": i.issue_id,
-                    "issue_type": i.issue_type.value,
-                    "entity_ref": i.entity_ref,
-                    "severity": i.severity,
-                    "description": i.description,
-                    "source_system": i.source_system,
-                    "graph_version": i.graph_version,
-                    "detected_at": i.detected_at.astimezone(UTC).isoformat(),
-                }
-                for i in issues
-            ]
-        )
-        sql = f"""
-        MERGE {self._tbl('knowledge_quality_issues')} T
-        USING (
-          SELECT
-            JSON_VALUE(item, '$.issue_id') AS issue_id,
-            JSON_VALUE(item, '$.issue_type') AS issue_type,
-            JSON_VALUE(item, '$.entity_ref') AS entity_ref,
-            JSON_VALUE(item, '$.severity') AS severity,
-            JSON_VALUE(item, '$.description') AS description,
-            JSON_VALUE(item, '$.source_system') AS source_system,
-            JSON_VALUE(item, '$.graph_version') AS graph_version,
-            TIMESTAMP(JSON_VALUE(item, '$.detected_at')) AS detected_at
-          FROM UNNEST(JSON_EXTRACT_ARRAY(@payload)) AS item
-        ) S
-        ON T.issue_id = S.issue_id
-        WHEN MATCHED THEN UPDATE SET
-          graph_version = S.graph_version,
-          detected_at = S.detected_at
-        WHEN NOT MATCHED THEN INSERT (
-          issue_id, issue_type, entity_ref, severity, description,
-          source_system, graph_version, detected_at
-        ) VALUES (
-          S.issue_id, S.issue_type, S.entity_ref, S.severity, S.description,
-          S.source_system, S.graph_version, S.detected_at
-        )
-        """
+        if issues:
+            payload = json.dumps(
+                [
+                    {
+                        "issue_id": i.issue_id,
+                        "issue_type": i.issue_type.value,
+                        "entity_ref": i.entity_ref,
+                        "severity": i.severity,
+                        "description": i.description,
+                        "source_system": i.source_system,
+                        "graph_version": i.graph_version,
+                        "detected_at": i.detected_at.astimezone(UTC).isoformat(),
+                    }
+                    for i in issues
+                ]
+            )
+            sql = f"""
+            MERGE {self._tbl('knowledge_quality_issues')} T
+            USING (
+              SELECT
+                JSON_VALUE(item, '$.issue_id') AS issue_id,
+                JSON_VALUE(item, '$.issue_type') AS issue_type,
+                JSON_VALUE(item, '$.entity_ref') AS entity_ref,
+                JSON_VALUE(item, '$.severity') AS severity,
+                JSON_VALUE(item, '$.description') AS description,
+                JSON_VALUE(item, '$.source_system') AS source_system,
+                JSON_VALUE(item, '$.graph_version') AS graph_version,
+                TIMESTAMP(JSON_VALUE(item, '$.detected_at')) AS detected_at
+              FROM UNNEST(JSON_EXTRACT_ARRAY(@payload)) AS item
+            ) S
+            ON T.issue_id = S.issue_id
+            WHEN MATCHED THEN UPDATE SET
+              graph_version = S.graph_version,
+              is_resolved = FALSE,
+              resolved_at = NULL,
+              detected_at = S.detected_at
+            WHEN NOT MATCHED THEN INSERT (
+              issue_id, issue_type, entity_ref, severity, description,
+              source_system, graph_version, is_resolved, resolved_at, detected_at
+            ) VALUES (
+              S.issue_id, S.issue_type, S.entity_ref, S.severity, S.description,
+              S.source_system, S.graph_version, FALSE, NULL, S.detected_at
+            )
+            """
+            self._bq.query(
+                sql,
+                params=[bigquery.ScalarQueryParameter("payload", "STRING", payload)],
+                correlation_id=correlation_id,
+                component="graph_kqi",
+            )
+
+        active_ids = [i.issue_id for i in issues]
+        if active_ids:
+            resolve_sql = f"""
+            UPDATE {self._tbl('knowledge_quality_issues')}
+            SET is_resolved = TRUE,
+                resolved_at = CURRENT_TIMESTAMP()
+            WHERE COALESCE(is_resolved, FALSE) = FALSE
+              AND NOT issue_id IN UNNEST(@active_ids)
+            """
+            resolve_params = [bigquery.ArrayQueryParameter("active_ids", "STRING", active_ids)]
+        else:
+            resolve_sql = f"""
+            UPDATE {self._tbl('knowledge_quality_issues')}
+            SET is_resolved = TRUE,
+                resolved_at = CURRENT_TIMESTAMP()
+            WHERE COALESCE(is_resolved, FALSE) = FALSE
+            """
+            resolve_params = []
         self._bq.query(
-            sql,
-            params=[bigquery.ScalarQueryParameter("payload", "STRING", payload)],
+            resolve_sql,
+            params=resolve_params,
             correlation_id=correlation_id,
-            component="graph_kqi",
+            component="graph_kqi_resolve",
         )
         return len(issues)
 
-    def list_quality_issues(self, limit: int = 100) -> list[KnowledgeQualityIssue]:
+    def list_quality_issues(
+        self, limit: int = 100, include_resolved: bool = False
+    ) -> list[KnowledgeQualityIssue]:
+        where_clause = "" if include_resolved else "WHERE COALESCE(is_resolved, FALSE) = FALSE"
         sql = (
             f"SELECT * FROM {self._tbl('knowledge_quality_issues')} "
-            "ORDER BY detected_at DESC LIMIT @limit"
+            f"{where_clause} ORDER BY detected_at DESC LIMIT @limit"
         )
         res = self._bq.query(
             sql,
@@ -313,13 +374,15 @@ class BigQueryGraphRepository:
                 description=r["description"],
                 source_system=r["source_system"],
                 graph_version=r["graph_version"],
+                is_resolved=bool(r.get("is_resolved") or False),
+                resolved_at=r.get("resolved_at"),
                 detected_at=r["detected_at"],
             )
             for r in res.rows
         ]
 
     def verify_property_graph_neighbors(self, root_node_id: str) -> list[dict[str, Any]]:
-        """Query the native BigQuery Property Graph (connectedops_graph) for 1-hop verification."""
+        """Query native BigQuery Property Graph (connectedops_graph) for 1-hop verification."""
         ops_fqn = f"{self._settings.gcp_project_id}.{self._settings.bq_dataset_ops}"
         graph_fqn = f"`{ops_fqn}.connectedops_graph`"
         sql = f"""
@@ -337,6 +400,51 @@ class BigQueryGraphRepository:
             sql,
             params=[bigquery.ScalarQueryParameter("root_id", "STRING", root_node_id)],
             component="property_graph_verify",
+        )
+        return res.rows
+
+    def traverse_shortest_paths_gql(
+        self,
+        *,
+        root_node_id: str,
+        direction: TraversalDirection,
+        max_depth: int,
+        correlation_id: str = "corr-gql",
+    ) -> list[dict[str, Any]]:
+        """Execute BigQuery GQL quantified ANY SHORTEST reachability query on connectedops_graph."""
+        depth_bound = max(1, min(int(max_depth), 8))
+        ops_fqn = f"{self._settings.gcp_project_id}.{self._settings.bq_dataset_ops}"
+        graph_fqn = f"`{ops_fqn}.connectedops_graph`"
+        if direction == TraversalDirection.DOWNSTREAM:
+            pattern = (
+                f"(a:Asset {{node_id: @root_id}})"
+                f"-[e:Relationship WHERE e.is_active = TRUE]->{{1, {depth_bound}}}(b:Asset)"
+            )
+        else:
+            pattern = (
+                f"(a:Asset {{node_id: @root_id}})"
+                f"<-[e:Relationship WHERE e.is_active = TRUE]-{{1, {depth_bound}}}(b:Asset)"
+            )
+        sql = f"""
+        SELECT * FROM GRAPH_TABLE(
+          {graph_fqn}
+          MATCH ANY SHORTEST {pattern}
+          WHERE a.node_id != b.node_id
+          COLUMNS (
+            b.node_id AS target_node_id,
+            b.asset_type AS target_asset_type,
+            b.display_name AS target_display_name,
+            b.criticality AS target_criticality,
+            ARRAY_LENGTH(e) AS hop_count
+          )
+        )
+        ORDER BY hop_count ASC, target_node_id ASC
+        """
+        res = self._bq.query(
+            sql,
+            params=[bigquery.ScalarQueryParameter("root_id", "STRING", root_node_id)],
+            correlation_id=correlation_id,
+            component="property_graph_any_shortest",
         )
         return res.rows
 

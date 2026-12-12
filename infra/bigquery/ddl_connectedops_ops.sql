@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS `{project}.{ops_dataset}.kg_edges` (
   relationship_type STRING NOT NULL,
   effective_from TIMESTAMP NOT NULL,
   effective_to TIMESTAMP,
+  metadata_json JSON,
   source_system STRING NOT NULL,
   source_ref STRING NOT NULL,
   graph_version STRING NOT NULL,
@@ -46,6 +47,9 @@ CREATE TABLE IF NOT EXISTS `{project}.{ops_dataset}.kg_edges` (
   updated_at TIMESTAMP NOT NULL
 )
 CLUSTER BY src_node_id, dst_node_id, relationship_type;
+
+ALTER TABLE `{project}.{ops_dataset}.kg_edges`
+ADD COLUMN IF NOT EXISTS metadata_json JSON;
 
 CREATE OR REPLACE PROPERTY GRAPH `{project}.{ops_dataset}.connectedops_graph`
   NODE TABLES (
@@ -69,10 +73,16 @@ CREATE TABLE IF NOT EXISTS `{project}.{ops_dataset}.knowledge_quality_issues` (
   description STRING NOT NULL,
   source_system STRING NOT NULL,
   graph_version STRING NOT NULL,
+  is_resolved BOOL,
+  resolved_at TIMESTAMP,
   detected_at TIMESTAMP NOT NULL
 )
 PARTITION BY DATE(detected_at)
 CLUSTER BY issue_type, entity_ref;
+
+ALTER TABLE `{project}.{ops_dataset}.knowledge_quality_issues`
+ADD COLUMN IF NOT EXISTS is_resolved BOOL,
+ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMP;
 
 -- ============================================================================
 -- DO-01 / DO-05: Pipeline Execution Telemetry & Normalized Operational Signals

@@ -97,3 +97,35 @@ This document is a living engineering journal tracking how **ConnectedOps (Data 
 * **Offline Unit Tests**: `pytest -c backend/pyproject.toml tests/unit -v` — `9/9 passed` (including AST check verifying zero LLM imports in `domain`, `ports`, `services`; cycle safety; diamond alternate paths; KQI detection; degraded Dataplex/Lineage fallback; RBAC `Viewer` 403).
 * **Live GCP Integration (`project-55cb9692-1b4c-426d-bd2`)**: `pytest -c backend/pyproject.toml tests/integration/test_phase1_gcp_graph.py -m integration -s -v` — `1/1 passed` (`68.49s`), verifying idempotent repeat `POST /api/v1/graph/sync`, `customer360` downstream traversal to `service://commercial_analytics`, upstream traversal to `olist_raw.customers`, and `GRAPH_TABLE` query on `connectedops_ops.connectedops_graph`.
 * **Frontend Build**: `npm run typecheck` (`tsc --noEmit`) and `npm run build` (`vite build`) passed with 0 errors (`dist/` built in `7.87s`).
+
+---
+
+## Phase 1.5: Knowledge Catalog, Data Lineage & BigQuery Graph Hardening
+
+### Why We Did This
+After installing the `google-developer-knowledge` MCP server, we audited Phase 1 against the latest official Google Cloud **Knowledge Catalog**, **Data Lineage API**, and **BigQuery Graph (GQL)** documentation and closed 6 architectural/API gaps before starting Phase 2.
+
+### Steps Taken
+1. **Knowledge Catalog (`dataplex_adapter.py`)**:
+   * Fixed `SearchEntriesRequest` to include `scope=f"projects/{project}"` and valid search syntax `query="system=bigquery AND (type=table OR type=view)"` (removing invalid `projectid=` equality qualifier) with explicit RPC `timeout=15.0`.
+   * Added optional `get_entry(..., view=EntryView.CUSTOM)` aspect enrichment reading `dataplex-types.global.contacts` to extract owners/stewards directly from Knowledge Catalog.
+2. **Data Lineage (`lineage_adapter.py`)**:
+   * Replaced the hardcoded 7-table list with dynamically discovered BigQuery FQNs from Knowledge Catalog (`metadata_json["bq_fqn"]`), keeping defaults only as degraded fallback.
+   * Added `gcs:<bucket>` FQN parsing (`parse_lineage_fqn`) so BigQuery GCS load links materialize `resource://gcs/{bucket}` `CloudResource` nodes upstream of `olist_raw.*`.
+   * Added `batch_search_link_processes` resolution (stored in `kg_edges.metadata_json.lineage_processes`) and `emit_openlineage_run_event` (`process_open_lineage_run_event`) helper for future `DO-01` failed/Python ELT runs.
+   * Added bounded retry/backoff on transient `503 ServiceUnavailable` / `DeadlineExceeded`.
+3. **BigQuery Knowledge Graph (`ddl_connectedops_ops.sql`, `bigquery_graph_repo.py`, `graph_service.py`)**:
+   * Evolved `kg_edges` (`metadata_json JSON`) and `knowledge_quality_issues` (`is_resolved BOOL`, `resolved_at TIMESTAMP`) via idempotent `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` statements.
+   * Added **source-scoped stale-edge deactivation** (`is_active = FALSE, effective_to = CURRENT_TIMESTAMP()`) and automatic KQI resolution when defects are fixed.
+   * Added native BigQuery GQL quantified path reachability (`traverse_shortest_paths_gql` using `GRAPH_TABLE(... MATCH ANY SHORTEST ... ->{1, N})`) alongside cycle-safe `WITH RECURSIVE` full path enumeration.
+
+### Errors Faced & How We Solved Them
+1. **Transient Data Lineage `503` + Stale-Edge Wipeout Risk**:
+   * *Symptom*: During live GCP verification, Data Lineage API threw a transient `503 The service is currently unavailable.` on the second sync, causing `sync2` to drop from `30` to `29` nodes—and a global `NOT edge_id IN UNNEST(@active_ids)` cleanup would have wrongly deactivated prior `gcp_data_lineage` edges during that outage!
+   * *Fix*: Scoped stale-edge deactivation strictly to healthy `authoritative_sources` (`gcp_data_lineage` is excluded if `"data_lineage" in degraded_sources`) and added 3-attempt exponential backoff on `ServiceUnavailable` / `DeadlineExceeded` in `DataLineageAdapter`.
+
+### Verification & Outputs
+* **Lint**: `ruff check --config backend/pyproject.toml backend pipelines infra tests` — all checks passed.
+* **Offline Unit Tests**: `11/11 passed` (`2.20s`), including `test_degraded_lineage_preserves_prior_active_lineage_edges` and `test_gcs_lineage_parsing_and_contacts_aspect_extraction`.
+* **Live GCP Integration**: `reset_sandbox.py --bootstrap` (`20/20` DDL statements applied) + `test_phase1_gcp_graph.py` (`1 passed` in `85.72s`), confirming `resource://gcs/connectedops-55cb9692-lakehouse` upstream of `customer360` (`73` upstream path rows) and `GRAPH_TABLE ... MATCH ANY SHORTEST` (`4` shortest downstream targets reaching `service://commercial_analytics`).
+* **Frontend Build**: `npm run typecheck` and `npm run build` passed (`18.96s`).

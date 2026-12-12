@@ -76,8 +76,11 @@ def traverse_graph(
 @router.get("/quality-issues", response_model=list[KnowledgeQualityIssue])
 def list_quality_issues(
     limit: int = Query(default=100, ge=1, le=500),
+    include_resolved: bool = Query(default=False),
     container: AppContainer = Depends(get_container),  # noqa: B008
     _auth: AuthContext = Depends(get_auth_context),  # noqa: B008
 ) -> list[KnowledgeQualityIssue]:
-    """Return recorded knowledge-quality defects (missing owners, dangling edges, etc.)."""
-    return container.graph_service.list_quality_issues(limit=limit)
+    """Return recorded knowledge-quality defects (active by default)."""
+    return container.graph_service.list_quality_issues(
+        limit=limit, include_resolved=include_resolved
+    )

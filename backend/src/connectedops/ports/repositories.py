@@ -31,13 +31,17 @@ class GraphRepository(Protocol):
         nodes: list[CanonicalNode],
         edges: list[CanonicalEdge],
         correlation_id: str,
+        *,
+        authoritative_sources: list[str] | None = None,
     ) -> tuple[int, int]: ...
 
     def record_quality_issues(
         self, issues: list[KnowledgeQualityIssue], correlation_id: str
     ) -> int: ...
 
-    def list_quality_issues(self, limit: int = 100) -> list[KnowledgeQualityIssue]: ...
+    def list_quality_issues(
+        self, limit: int = 100, include_resolved: bool = False
+    ) -> list[KnowledgeQualityIssue]: ...
 
     def traverse(
         self,
@@ -63,7 +67,12 @@ class LineageSource(Protocol):
     """Lineage extraction source (e.g., GCP Data Lineage API)."""
 
     def fetch_table_lineage_edges(
-        self, datasets: list[str], graph_version: str, correlation_id: str
+        self,
+        datasets: list[str],
+        graph_version: str,
+        correlation_id: str,
+        *,
+        target_fqns: list[str] | None = None,
     ) -> list[CanonicalEdge]: ...
 
 

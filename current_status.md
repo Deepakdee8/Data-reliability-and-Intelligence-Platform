@@ -12,6 +12,7 @@
 | :--- | :--- | :--- | :--- |
 | **Phase 0** | Repo Foundation, Config, BigQuery DDLs/Property Graph, Olist GCS/BQ Ingestion & Medallion ELT | **Completed & Live GCP Verified** | `ruff` + `3/3` unit tests + live GCS/BigQuery ingestion (`9` tables), Medallion ELT (`7` stages, `240 MiB` billed), `35` seeded history rows |
 | **Phase 1** | Hexagonal Core + `DO-03` Dataplex/Lineage Sync & Bounded Knowledge Graph + React Portal Shell (GCP Console Light Theme) | **Completed & Live GCP Verified** | `ruff` + `9/9` unit tests + `1/1` live GCP `DO-03` integration (`16` Dataplex tables, `24` Data Lineage links, `GRAPH_TABLE`) + `frontend` `typecheck` & `vite build` |
+| **Phase 1.5** | Knowledge Catalog, Data Lineage & BigQuery Graph Hardening (Doc-Driven Audit) | **Completed & Live GCP Verified** | `ruff` + `11/11` unit tests + `1/1` live GCP (`85.72s`: scoped search, `contacts` aspect, `gcs:` `CloudResource`, `batch_search_link_processes`, stale-edge protection, GQL `ANY SHORTEST`) + `frontend` build |
 | **Phase 2** | `DO-01` Pipeline Failure Investigation (`InvestigationAgent` + `CitationGuard` + Timeline UI) | **Next** | — |
 | **Phase 3** | `DO-02` Data Quality Impact Intelligence (DQ Runner + Business Impact Ranker + UI) | Pending | — |
 | **Phase 4** | `DO-04` Evidence-Based Recovery Recommendation, L3 Approval, Local Action Adapter & Learning | Pending | — |

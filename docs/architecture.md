@@ -189,8 +189,8 @@ flowchart LR
 
 ### 3.2 Canonical Knowledge Graph & Operational Tables (`connectedops_ops`)
 
-* **Canonical URN Scheme**: `dataset://bq/{dataset}/{table}`, `pipeline://olist/{pipeline_name}`, `dataproduct://{domain}/{name}`, `app://{name}`, `service://{name}`, `owner://{team_slug}`, `workload://{name}`, `platform://{name}`, `resource://{gcp_type}/{id}`.
-* **BigQuery Property Graph**: `connectedops_ops.connectedops_graph` defined over `kg_nodes` and `kg_edges`, coupled with cycle-safe recursive path queries (`NOT next_node IN UNNEST(visited_nodes)`) and `knowledge_quality_issues` defect tracking.
+* **Canonical URN Scheme**: `dataset://bq/{dataset}/{table}`, `pipeline://olist/{pipeline_name}`, `dataproduct://{domain}/{name}`, `app://{name}`, `service://{name}`, `owner://{team_slug}`, `workload://{name}`, `platform://{name}`, `resource://gcs/{bucket}` / `resource://{gcp_type}/{id}`.
+* **BigQuery Property Graph**: `connectedops_ops.connectedops_graph` defined over `kg_nodes` and `kg_edges`, combining BigQuery GQL `ANY SHORTEST` quantified path queries for fast reachability with cycle-safe recursive path queries (`NOT next_node IN UNNEST(visited_nodes)`) for full simple-path evidence, source-scoped stale-edge deactivation, and `knowledge_quality_issues` (`is_resolved`) defect lifecycle tracking.
 * **Operational Store**: Partitioned/clustered BigQuery tables for `pipeline_executions`, `operational_signals`, `dq_results`, `investigations`, `runbooks`, `decisions`, `recovery_actions`, `learned_cases`, `sla_risk_events`, and `change_assessments`.
 
 ---

@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 from connectedops.api.container import get_container
 from connectedops.api.main import create_app
+from connectedops.domain.enums import TraversalDirection
 from fastapi.testclient import TestClient
 
 
@@ -46,7 +47,7 @@ def test_live_graph_sync_idempotency_traversal_and_property_graph() -> None:
     assert "dataproduct://olist/customer360" in down_ids
     assert "service://commercial_analytics" in down_ids
 
-    # Upstream root-cause chain reaches olist_raw
+    # Upstream root-cause chain reaches olist_raw AND GCS bucket CloudResource
     up = client.get(
         "/api/v1/graph/traverse",
         params={
@@ -60,10 +61,20 @@ def test_live_graph_sync_idempotency_traversal_and_property_graph() -> None:
     up_ids = {e["node"]["node_id"] for e in up.json()["entities"]}
     assert "dataset://bq/olist_curated/customer_master" in up_ids
     assert "dataset://bq/olist_raw/customers" in up_ids
+    assert any(nid.startswith("resource://gcs/") for nid in up_ids)
 
-    # Native BigQuery Property Graph verification (connectedops_graph)
+    # Native BigQuery Property Graph verification (1-hop & GQL ANY SHORTEST)
     container = get_container()
     pg_rows = container.graph_repo.verify_property_graph_neighbors(
         "dataset://bq/olist_products/customer360"
     )
     assert len(pg_rows) >= 1
+
+    shortest_rows = container.graph_repo.traverse_shortest_paths_gql(
+        root_node_id="dataset://bq/olist_products/customer360",
+        direction=TraversalDirection.DOWNSTREAM,
+        max_depth=4,
+    )
+    assert any(
+        r["target_node_id"] == "service://commercial_analytics" for r in shortest_rows
+    )

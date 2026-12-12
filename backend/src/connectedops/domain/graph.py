@@ -42,6 +42,7 @@ class CanonicalEdge(BaseModel):
     relationship_type: RelationshipType
     effective_from: datetime = Field(default_factory=lambda: datetime.now(UTC))
     effective_to: datetime | None = None
+    metadata_json: dict[str, Any] = Field(default_factory=dict)
     source_system: str
     source_ref: str
     graph_version: str
@@ -111,6 +112,8 @@ class KnowledgeQualityIssue(BaseModel):
     description: str
     source_system: str
     graph_version: str
+    is_resolved: bool = False
+    resolved_at: datetime | None = None
     detected_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 

@@ -118,6 +118,24 @@ class KnowledgeGraphBuilder:
                     graph_version=graph_version,
                 )
 
+        # Materialize GCS CloudResource nodes referenced in Data Lineage links
+        for edge in lineage_edges:
+            for endpoint in (edge.src_node_id, edge.dst_node_id):
+                if endpoint.startswith("resource://gcs/") and endpoint not in nodes_by_id:
+                    bucket_name = endpoint.replace("resource://gcs/", "")
+                    ov = overrides.get(endpoint, {})
+                    nodes_by_id[endpoint] = CanonicalNode(
+                        node_id=endpoint,
+                        asset_type=AssetType.CLOUD_RESOURCE,
+                        display_name=f"GCS Bucket ({bucket_name})",
+                        owner=ov.get("owner", "owner://data-platform"),
+                        criticality=Criticality(ov.get("criticality", "TIER_1")),
+                        classification=ov.get("classification", "INTERNAL"),
+                        source_system="gcp_data_lineage",
+                        source_ref=endpoint,
+                        graph_version=graph_version,
+                    )
+
         edges_by_id: dict[str, CanonicalEdge] = {e.edge_id: e for e in lineage_edges}
         for raw_edge in gov.get("edges", []):
             src = raw_edge["src"]
@@ -256,10 +274,19 @@ class GraphService:
         except AdapterDegradedError as exc:
             degraded_sources.append(exc.source)
 
+        discovered_fqns = [
+            str(n.metadata_json["bq_fqn"])
+            for n in catalog_nodes
+            if n.metadata_json.get("bq_fqn")
+        ]
+
         lineage_edges: list[CanonicalEdge] = []
         try:
             lineage_edges = self._lineage.fetch_table_lineage_edges(
-                self._settings.medallion_datasets, graph_version, correlation_id
+                self._settings.medallion_datasets,
+                graph_version,
+                correlation_id,
+                target_fqns=discovered_fqns or None,
             )
         except AdapterDegradedError as exc:
             degraded_sources.append(exc.source)
@@ -269,8 +296,15 @@ class GraphService:
             lineage_edges=lineage_edges,
             graph_version=graph_version,
         )
+        authoritative_sources = ["catalog_governance_yaml"]
+        if "data_lineage" not in degraded_sources:
+            authoritative_sources.append("gcp_data_lineage")
+
         nodes_upserted, edges_upserted = self._repo.upsert_nodes_and_edges(
-            nodes, valid_edges, correlation_id
+            nodes,
+            valid_edges,
+            correlation_id,
+            authoritative_sources=authoritative_sources,
         )
         issues_recorded = self._repo.record_quality_issues(issues, correlation_id)
 
@@ -341,5 +375,7 @@ class GraphService:
     def list_nodes(self, asset_type: str | None = None, limit: int = 200) -> list[CanonicalNode]:
         return self._repo.list_nodes(asset_type=asset_type, limit=limit)
 
-    def list_quality_issues(self, limit: int = 100) -> list[KnowledgeQualityIssue]:
-        return self._repo.list_quality_issues(limit=limit)
+    def list_quality_issues(
+        self, limit: int = 100, include_resolved: bool = False
+    ) -> list[KnowledgeQualityIssue]:
+        return self._repo.list_quality_issues(limit=limit, include_resolved=include_resolved)
